@@ -1,0 +1,33 @@
+[project]
+name = "citation-first-rag-desk"
+version = "0.0.1"
+description = "Citation-first RAG Knowledge Desk — LangChain Map Stage 1–6 graduation project"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "langchain>=0.3",
+    "langchain-openai>=0.2",
+    "langchain-chroma>=0.1",
+    "chromadb>=0.5",
+    "pypdf>=4.0",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+rag-desk = "app.cli:app"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
