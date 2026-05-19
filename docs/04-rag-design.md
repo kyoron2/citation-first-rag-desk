@@ -37,16 +37,24 @@ Document(
 
 ```yaml
 splitter: RecursiveCharacterTextSplitter
-chunk_size: 800
-chunk_overlap: 120
+chunk_size: <待定，M2 调>
+chunk_overlap: <待定，M2 调>
 separators: ["\n## ", "\n### ", "\n\n", "\n", "。", " ", ""]
 ```
 
-### 理由
+### 为什么不预设具体数字
+预设 “chunk_size=800” 或 “=1000” 都是凭经验拍的，会偏误你的真实语料。这里只定原则，具体数字在 **M2 骨架实现后、用你自己的文档调出来**，调出的值写回本文档，并记录调节过程。
+
+### 调参原则
 - **chunk 不能太小**：单 chunk 丢失上下文，检索命中但答案不连贯。
 - **chunk 不能太大**：检索不聚焦，top-k 拿到一堆无关内容，且 prompt 浪费 token。
 - **overlap 缓解切断**：定义、列表、代码块经常被切到边界。
 - **separators 优先按结构切**：先按标题，再按段落，最后才按句子，避免破坏语义单元。
+
+### M2 调参验收标准
+从你自己的资料里挑 **3–5 个代表性问题**，手工指出每个问题的正确出处。调整 chunk_size / overlap 直到：
+- top_k=5 能命中那些出处
+- 命中的 chunk 包含完整定义（不是只有标题或只有半句话）
 
 ### 未来扩展点（Out of Scope but 留接口）
 - Markdown-aware splitter（按 heading tree 切）
@@ -57,7 +65,7 @@ separators: ["\n## ", "\n### ", "\n\n", "\n", "。", " ", ""]
 
 - 模型名来自 `.env` 的 `EMBEDDING_MODEL`，不在代码中硬编码。
 - `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` 与 chat model 解耦（项目 `AGENTS.md` 约定）。
-- Ingest 时 batch embed，建议 batch_size=64。
+- Ingest 时使用批量 embedding（LangChain 默认行为），不预设具体 batch_size；如果 M3 发现 ingest 明显偏慢或报错再调。
 
 **不做**：本地 embedding（如 bge-m3）作为 MVP；保留扩展点但不实现。
 
@@ -75,19 +83,20 @@ separators: ["\n## ", "\n### ", "\n\n", "\n", "。", " ", ""]
 
 ## 6. Retriever 策略
 
-### MVP
-- `vectorstore.as_retriever(search_type="similarity", search_kwargs={"k": 5})`
-- 拿回后**额外做一层 score_threshold 过滤**（Chroma 默认不带 score 过滤）。
+### M4 必做
+- **Similarity retriever**：`as_retriever(search_type="similarity", search_kwargs={"k": top_k})`，拿回后额外做一层 `score_threshold` 过滤。
+- **MMR retriever**：`as_retriever(search_type="mmr")`，与 similarity 在评估集上做对比。
+- top_k 初值为 5，在 M4 调参阶段根据实际评估调整。
 
 ### Query Transformation（M4）
 - 简单 query rewrite：用 LLM 把口语化问题改成检索友好形式。
-- Follow-up 消解：把"它"、"这个"用最近 N 轮上下文替换。
+- Follow-up 消解：把“它”、“这个”用最近 N 轮上下文替换。
 - **不做**：multi-query、HyDE、step-back prompting（留扩展点）。
 
-### 未来扩展点
-- MMR (`search_type="mmr"`)
-- Hybrid retrieval (BM25 + dense)
-- Reranker (cross-encoder)
+### M4.5 可选加分项（只在评估集上证明价值后才保留）
+- **Hybrid retrieval**：BM25（`rank_bm25`） + dense，联合打分。
+- **Reranker**：cross-encoder 对 top-k 重排，使用 `sentence-transformers/cross-encoder/ms-marco-MiniLM-L-6-v2` 之类轻量模型。
+- **交付物**：similarity / MMR / hybrid+rerank 三者在评估集上的 `expected_source_hit` 对比表，写进 `docs/05-evaluation-plan.md`。
 
 ## 7. Answer Policy（最关键的契约）
 
