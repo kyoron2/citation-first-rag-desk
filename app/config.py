@@ -2,7 +2,10 @@ from pathlib import Path
 from dataclasses import dataclass
 import os
 from dotenv import load_dotenv
+
 load_dotenv()
+
+
 @dataclass
 class Settings:
     openai_api_key: str
@@ -14,9 +17,14 @@ class Settings:
     data_dir: Path
     index_dir: Path
 
-def get_settings() -> Settings:
 
+def get_settings() -> Settings:
+    """从环境变量加载项目配置。
     
+    读取 .env 中的 API Key、Base URL、模型名、数据目录等配置。
+    如果缺少必需环境变量会抛出 RuntimeError。
+    Embedding 配置支持回退到 OPENAI_* 环境变量。
+    """
     openai_api_key = os.getenv("OPENAI_API_KEY")
     if not openai_api_key:
         raise RuntimeError("Missing env: OPENAI_API_KEY")
@@ -50,6 +58,7 @@ def get_settings() -> Settings:
         data_dir=data_dir,
         index_dir=index_dir,
     )
+
 
 if __name__ == "__main__":
     settings = get_settings()

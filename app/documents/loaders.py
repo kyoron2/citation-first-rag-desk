@@ -2,13 +2,16 @@ from pathlib import Path
 from langchain_core.documents import Document
 from langchain_community.document_loaders import TextLoader, PyPDFLoader
 from app.documents.metadata import make_document_id, attach_base_metadata, SUPPORTED_EXTENSIONS
- 
+
+
 def load_documents(data_dir: Path) -> tuple[list[Document], list[tuple[Path, str]]]:
+    """递归加载目录下所有支持的文档（.md/.txt/.pdf）。
+    
+    为每个文档生成 document_id 并注入基础 metadata。
+    跳过隐藏文件、非文件对象、不支持格式和加载失败的文件。
+    返回：(成功加载的 Document 列表, 跳过的文件列表 [(Path, 原因)])
     """
-    返回 (loaded_docs, skipped_files)
-    skipped_files 是 [(path, reason), ...]
-    """
-    allow_files = []
+    loaded_docs = []
     skip_files = []
     
     for file_path in data_dir.rglob("*"):
@@ -23,27 +26,39 @@ def load_documents(data_dir: Path) -> tuple[list[Document], list[tuple[Path, str
         try:
             if file_path.suffix == ".md":
                 docs = TextLoader(str(file_path), autodetect_encoding=True).load()
+                if not docs:
+                    skip_files.append((file_path, "empty document"))
+                    continue
                 content = docs[0].page_content
                 document_id = make_document_id(file_path, content)
                 for d in docs:
                     attach_base_metadata(d, file_path, document_id, "markdown")
-                allow_files.extend(docs)
+                loaded_docs.extend(docs)
             
             elif file_path.suffix == ".pdf":
                 docs = PyPDFLoader(str(file_path)).load()
+                if not docs:
+                    skip_files.append((file_path, "empty document"))
+                    continue
                 full_text = "\n".join(d.page_content for d in docs)
+                if not full_text.strip():
+                    skip_files.append((file_path, "empty content"))
+                    continue
                 document_id = make_document_id(file_path, full_text)
                 for d in docs:
                     attach_base_metadata(d, file_path, document_id, "pdf")
-                allow_files.extend(docs)
+                loaded_docs.extend(docs)
             
             elif file_path.suffix == ".txt":
                 docs = TextLoader(str(file_path), autodetect_encoding=True).load()
+                if not docs:
+                    skip_files.append((file_path, "empty document"))
+                    continue
                 content = docs[0].page_content
                 document_id = make_document_id(file_path, content)
                 for d in docs:
                     attach_base_metadata(d, file_path, document_id, "txt")
-                allow_files.extend(docs)
+                loaded_docs.extend(docs)
             
             else:
                 skip_files.append((file_path, "unsupported file"))
@@ -51,7 +66,9 @@ def load_documents(data_dir: Path) -> tuple[list[Document], list[tuple[Path, str
         except Exception as e:
             skip_files.append((file_path, f"load error: {e}"))
     
-    return allow_files, skip_files
+    return loaded_docs, skip_files
+
+
 if __name__ == "__main__":
     from app.config import get_settings
     
