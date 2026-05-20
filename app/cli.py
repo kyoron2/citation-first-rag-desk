@@ -13,6 +13,34 @@ def main() -> None:
     提供本地文档加载、切分、索引、检索等命令。
     """
     pass
+
+@app.command()
+def search(
+    query: str = typer.Argument(..., help="搜索问题"),
+    k: int = typer.Option(5, "--k", help="返回的 chunk 数"),
+    debug: bool = typer.Option(False, "--debug", help="显示 distance / section / preview"),
+    rewrite: bool = typer.Option(False, "--rewrite", help="先用 LLM 改写问题再检索"),
+) -> None:
+    """语义检索 top_k 相关 chunks。"""
+    from app.retrieval.retrievers import retrieve
+    from app.retrieval.diagnostics import print_retrieval_results
+
+    actual_query = query
+    if rewrite:
+        from app.retrieval.query_transform import rewrite_query
+        actual_query = rewrite_query(query)
+        if actual_query != query:
+            typer.echo(f"Rewrite: {query!r} → {actual_query!r}\n")
+        query = actual_query
+    results = retrieve(actual_query, k=k)
+
+    if debug:
+        print_retrieval_results(query, results)
+    else:
+        # 简洁模式：只列 chunk_id + section
+        for i, (doc, _) in enumerate(results, 1):
+            typer.echo(f"[{i}] {doc.metadata['chunk_id']}")
+            typer.echo(f"    {doc.metadata['section']}")
 @app.command()
 def stats() -> None:
     """显示向量库当前状态。"""
@@ -21,6 +49,22 @@ def stats() -> None:
     s = get_stats(store)
     for k, v in s.items():
         typer.echo(f"  {k}: {v}")
+
+@app.command()
+def ask(query: str, k: int = typer.Option(5, "--k", help="返回的 chunk 数"), debug: bool = typer.Option(False, "--debug", help="显示 distance / section / preview")) -> None:
+    from app.qa.answer import answer
+    result = answer(query=query, k=k)
+    typer.echo(result["answer"])
+    typer.echo("")
+    typer.echo("引用：")
+    for i, doc in enumerate(result["chunks"], 1):
+        typer.echo(f"  [{i}] {doc.metadata['chunk_id']}  {doc.metadata.get('section', '')}")
+    if debug:
+        typer.echo("")
+        typer.echo("--- chunks preview ---")
+        for i, doc in enumerate(result["chunks"], 1):
+            typer.echo(f"[{i}] {doc.page_content[:80]!r}")
+
 
 @app.command()
 def ingest(
