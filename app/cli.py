@@ -1,6 +1,9 @@
+import re
+import uuid
 from pathlib import Path
 from collections import Counter
 import typer
+from langchain_core.messages import ToolMessage, HumanMessage, SystemMessage
 from app.documents.loaders import load_documents
 from app.documents.splitters import split_documents
 app = typer.Typer(help="Citation-first RAG Knowledge Desk CLI")
@@ -13,6 +16,34 @@ def main() -> None:
     提供本地文档加载、切分、索引、检索等命令。
     """
     pass
+
+@app.command()
+def chat(thread_id: str = typer.Option(None, help="会话 ID，相同 ID 会共享对话历史；不传则每次自动生成新会话"),debug:bool = typer.Option(False,help="debug模式")) -> None:
+    from app.agent.chat_agent import create_chat_agent
+    agent = create_chat_agent()
+    if thread_id is None:
+        thread_id = str(uuid.uuid4())
+        typer.echo(f"[会话 ID: {thread_id}]\n")
+    while True:
+        user_input = typer.prompt("你")
+        if user_input.lower() in ["exit", "quit"]:
+            break
+        result = agent.invoke(
+            {"messages": [{"role": "user", "content": user_input}]},
+            config={"configurable": {"thread_id": thread_id}}
+        )
+        typer.echo(f"助手: {result['messages'][-1].content}")
+        tool_messages = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+        if tool_messages:
+            typer.echo("\n引用：")
+            seen = []
+            for tm in tool_messages:
+                for chunk_id in re.findall(r"id=([^,)]+)", tm.content):
+                    if chunk_id not in seen:
+                        seen.append(chunk_id)
+            for i, chunk_id in enumerate(seen, 1):
+                typer.echo(f"  [{i}] {chunk_id}")
+        typer.echo("")
 
 @app.command()
 def search(
@@ -49,6 +80,49 @@ def stats() -> None:
     s = get_stats(store)
     for k, v in s.items():
         typer.echo(f"  {k}: {v}")
+
+@app.command()
+def memory(thread_id: str = typer.Argument(..., help="会话 ID")) -> None:
+    """查看指定 thread 的对话历史和压缩状态。"""
+    import sqlite3
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    
+    # 1. 打开 checkpoint 数据库
+    conn = sqlite3.connect("checkpoints.db", check_same_thread=False)
+    checkpointer = SqliteSaver(conn)
+    
+    # 2. 读取这个 thread 的 state
+    state = checkpointer.get({"configurable": {"thread_id": thread_id}})
+    if state is None:
+        typer.echo(f"Thread {thread_id} 不存在")
+        return
+    
+    # 3. 拿到 messages 列表
+    # state 是 checkpoint dict，messages 在 channel_values 里
+    messages = state.get("channel_values", {}).get("messages", [])
+    if not messages:
+        typer.echo(f"Thread {thread_id} 无消息")
+        return
+    
+    # 4. 统计轮数
+    total_turns = len([m for m in messages if isinstance(m, HumanMessage)])
+    
+    # 5. 找摘要（如果有压缩过）
+    summary = next((m.content for m in messages if isinstance(m, SystemMessage)), None)
+    
+    # 6. 打印
+    typer.echo(f"Thread: {thread_id}")
+    typer.echo(f"对话轮数: {total_turns}")
+    typer.echo(f"总消息数: {len(messages)}")
+    if summary:
+        typer.echo(f"\n压缩摘要: {summary[:150]}...")
+    else:
+        typer.echo("\n尚未触发压缩")
+    
+    typer.echo(f"\n最近 4 条消息:")
+    for msg in messages[-4:]:
+        content = msg.content[:60] if msg.content else "(无内容)"
+        typer.echo(f"  {msg.__class__.__name__}: {content}...")
 
 @app.command()
 def ask(query: str, k: int = typer.Option(5, "--k", help="返回的 chunk 数"), debug: bool = typer.Option(False, "--debug", help="显示 distance / section / preview")) -> None:
