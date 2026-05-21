@@ -24,6 +24,28 @@ def add_chunks(store: Chroma, chunks: list[Document]) -> int:
     store.add_documents(chunks,ids=ids)
     return len(chunks)
 
+def list_documents(store: Chroma) -> dict[str, list[str]]:
+    """返回 {document_id: [chunk_id, ...]}，按 document_id 分组。"""
+    all_data = store.get()
+    docs: dict[str, list[str]] = {}
+    for cid, meta in zip(all_data["ids"], all_data["metadatas"]):
+        did = meta.get("document_id", "unknown")
+        docs.setdefault(did, []).append(cid)
+    return docs
+
+
+def delete_document(store: Chroma, document_id: str) -> int:
+    """删除指定 document_id 的所有 chunks，返回删除数量。"""
+    all_data = store.get()
+    ids_to_delete = [
+        cid for cid, meta in zip(all_data["ids"], all_data["metadatas"])
+        if meta.get("document_id") == document_id
+    ]
+    if ids_to_delete:
+        store.delete(ids=ids_to_delete)
+    return len(ids_to_delete)
+
+
 def get_stats(store: Chroma) -> dict:
     """返回 collection 的统计信息。"""
     settings = get_settings()

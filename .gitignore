@@ -16,6 +16,9 @@ data/index/*
 !data/index/.gitkeep
 data/outputs/*
 !data/outputs/.gitkeep
+data/uploads/*
+!data/uploads/.gitkeep
+data/conversations.json
 
 .idea/
 .vscode/
