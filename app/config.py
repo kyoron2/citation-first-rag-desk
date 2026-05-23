@@ -11,8 +11,8 @@ class Settings:
     openai_api_key: str
     openai_base_url: str
     chat_model: str
-    embedding_api_key: str      
-    embedding_base_url: str     
+    embedding_api_key: str
+    embedding_base_url: str
     embedding_model: str
     data_dir: Path
     index_dir: Path

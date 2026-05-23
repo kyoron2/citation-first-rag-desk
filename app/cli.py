@@ -12,7 +12,7 @@ app = typer.Typer(help="Citation-first RAG Knowledge Desk CLI")
 @app.callback()
 def main() -> None:
     """Citation-first RAG Knowledge Desk CLI 入口。
-    
+
     提供本地文档加载、切分、索引、检索等命令。
     """
     pass
@@ -71,7 +71,7 @@ def search(
         # 简洁模式：只列 chunk_id + section
         for i, (doc, _) in enumerate(results, 1):
             typer.echo(f"[{i}] {doc.metadata['chunk_id']}")
-            typer.echo(f"    {doc.metadata['section']}")
+            typer.echo(f"    {doc.metadata.get('section', '')}")
 @app.command()
 def stats() -> None:
     """显示向量库当前状态。"""
@@ -181,5 +181,26 @@ def ingest(
         result = run_ingest(path)
         typer.echo(f"Chunks added: {result['chunks_added']}")
         typer.echo(f"Stats: {result['stats']}")
+@app.command()
+def eval(
+    dataset: Path = typer.Argument(..., help="JSONL 数据集路径，如 evals/dataset.jsonl"),
+    k: int = typer.Option(5, "--k", help="检索 top-k"),
+    output_dir: Path = typer.Option(Path("evals"), "--output-dir", help="报告保存目录"),
+) -> None:
+    """运行 RAG 评估：检索命中率、引用精度、拒答召回。"""
+    from app.evaluation.runner import run_eval
+    from app.evaluation.report import print_report, save_report
+
+    if not dataset.exists():
+        typer.echo(f"Error: {dataset} not found", err=True)
+        raise typer.Exit(code=1)
+
+    typer.echo(f"Running eval on {dataset} ...")
+    results = run_eval(dataset, k=k)
+    print_report(results)
+    report_path = save_report(results, output_dir=output_dir)
+    typer.echo(f"\nReport saved to {report_path}")
+
+
 if __name__ == "__main__":
     app()
