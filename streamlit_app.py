@@ -70,6 +70,17 @@ def delete_conversation(cid):
     save_conversations(st.session_state.conversations)
 
 
+# ── Agent 对话状态（侧边栏需要） ───────────────────────────
+if "agent_conversations" not in st.session_state:
+    st.session_state.agent_conversations = {}
+if "agent_current_conv_id" not in st.session_state:
+    if st.session_state.agent_conversations:
+        st.session_state.agent_current_conv_id = next(iter(st.session_state.agent_conversations))
+    else:
+        cid = str(uuid.uuid4())[:8]
+        st.session_state.agent_conversations[cid] = {"title": "新对话", "messages": []}
+        st.session_state.agent_current_conv_id = cid
+
 # ── 侧边栏 ──────────────────────────────────────────────────
 with st.sidebar:
     # ── 对话管理 ──
@@ -86,6 +97,39 @@ with st.sidebar:
         c1.button(label, key=f"sw_{cid}", use_container_width=True,
                   on_click=switch_conversation, args=(cid,))
         c2.button("×", key=f"dl_{cid}", on_click=delete_conversation, args=(cid,))
+
+    st.divider()
+
+    # ── Agent 对话管理 ──
+    st.header("Agent 对话")
+
+    def agent_new_conversation():
+        cid = str(uuid.uuid4())[:8]
+        st.session_state.agent_conversations[cid] = {"title": "新对话", "messages": []}
+        st.session_state.agent_current_conv_id = cid
+
+    def agent_switch_conversation(cid):
+        st.session_state.agent_current_conv_id = cid
+
+    def agent_delete_conversation(cid):
+        if len(st.session_state.agent_conversations) <= 1:
+            return
+        del st.session_state.agent_conversations[cid]
+        if st.session_state.agent_current_conv_id == cid:
+            st.session_state.agent_current_conv_id = next(iter(st.session_state.agent_conversations))
+
+    if st.button("+ 新 Agent 对话", use_container_width=True, key="agent_new_btn"):
+        agent_new_conversation()
+
+    for cid, conv in list(st.session_state.agent_conversations.items()):
+        is_current = cid == st.session_state.agent_current_conv_id
+        title = conv["title"]
+        label = f"{'▸ ' if is_current else ''}{title}"
+
+        c1, c2 = st.columns([6, 1])
+        c1.button(label, key=f"asw_{cid}", use_container_width=True,
+                  on_click=agent_switch_conversation, args=(cid,))
+        c2.button("×", key=f"adl_{cid}", on_click=agent_delete_conversation, args=(cid,))
 
     st.divider()
 
@@ -148,7 +192,7 @@ with st.sidebar:
         st.rerun()
 
 # ── 主区域 Tab ───────────────────────────────────────────────
-tab_chat, tab_docs = st.tabs(["对话", "文档管理"])
+tab_chat, tab_agent, tab_docs = st.tabs(["对话", "Agent", "文档管理"])
 
 # ── Tab 1: 对话 ─────────────────────────────────────────────
 with tab_chat:
@@ -206,7 +250,77 @@ with tab_chat:
 
         save_conversations(st.session_state.conversations)
 
-# ── Tab 2: 文档管理 ────────────────────────────────────────
+# ── Tab 2: Agent ──────────────────────────────────────────
+with tab_agent:
+    from app.agent.chat_agent import create_chat_agent
+
+    # Agent 实例（缓存，避免 rerun 重复创建）
+    if "chat_agent" not in st.session_state:
+        st.session_state.chat_agent = create_chat_agent()
+    agent = st.session_state.chat_agent
+
+    agent_convos = st.session_state.agent_conversations
+    agent_cid = st.session_state.agent_current_conv_id
+    agent_msgs = agent_convos[agent_cid]["messages"]
+
+    # 渲染历史消息
+    for msg in agent_msgs:
+        render_role = "user" if msg["role"] == "user" else "assistant"
+        with st.chat_message(render_role):
+            if msg["type"] == "user":
+                st.markdown(msg["content"])
+            elif msg["type"] == "tool_call":
+                st.caption(f"调用工具: `{msg['tool_name']}`")
+            elif msg["type"] == "tool_result":
+                with st.expander("检索结果"):
+                    st.code(msg["content"], language=None)
+            elif msg["type"] == "answer":
+                st.markdown(msg["content"])
+
+    # 用户输入
+    if query := st.chat_input("问 Agent 任何问题...", key="agent_input"):
+        # 存用户消息
+        agent_msgs.append({"role": "user", "type": "user", "content": query})
+
+        # 自动标题
+        if agent_convos[agent_cid]["title"] == "新对话":
+            agent_convos[agent_cid]["title"] = query[:15]
+
+        # 调用 agent（用对话 ID 作为 thread_id）
+        with st.spinner("Agent 思考中..."):
+            try:
+                result = agent.invoke(
+                    {"messages": [{"role": "user", "content": query}]},
+                    config={"configurable": {"thread_id": f"st-agent-{agent_cid}"}},
+                )
+                all_messages = result["messages"]
+            except Exception as e:
+                all_messages = [{"role": "assistant", "content": f"出错了: {e}"}]
+
+        # 存储 agent 返回的所有消息
+        for m in all_messages:
+            cls_name = m.__class__.__name__
+            if cls_name == "AIMessage":
+                if hasattr(m, "tool_calls") and m.tool_calls:
+                    for tc in m.tool_calls:
+                        agent_msgs.append({
+                            "role": "assistant", "type": "tool_call",
+                            "content": "", "tool_name": tc["name"],
+                        })
+                if m.content:
+                    agent_msgs.append({
+                        "role": "assistant", "type": "answer",
+                        "content": m.content,
+                    })
+            elif cls_name == "ToolMessage":
+                agent_msgs.append({
+                    "role": "tool", "type": "tool_result",
+                    "content": m.content,
+                })
+
+        st.rerun()
+
+# ── Tab 3: 文档管理 ────────────────────────────────────────
 with tab_docs:
     if store is None:
         st.warning("向量库未加载")
