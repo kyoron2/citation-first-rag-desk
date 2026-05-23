@@ -19,6 +19,7 @@ data/outputs/*
 data/uploads/*
 !data/uploads/.gitkeep
 data/conversations.json
+checkpoints.db
 
 .idea/
 .vscode/
