@@ -297,7 +297,7 @@ with tab_agent:
             except Exception as e:
                 all_messages = [{"role": "assistant", "content": f"出错了: {e}"}]
 
-        # 存储 agent 返回的所有消息
+        # 存储 agent 返回的所有消息（只保留最后一条有内容的 AIMessage 作为回答）
         for m in all_messages:
             cls_name = m.__class__.__name__
             if cls_name == "AIMessage":
@@ -307,16 +307,20 @@ with tab_agent:
                             "role": "assistant", "type": "tool_call",
                             "content": "", "tool_name": tc["name"],
                         })
-                if m.content:
-                    agent_msgs.append({
-                        "role": "assistant", "type": "answer",
-                        "content": m.content,
-                    })
             elif cls_name == "ToolMessage":
                 agent_msgs.append({
                     "role": "tool", "type": "tool_result",
                     "content": m.content,
                 })
+
+        # 只取最后一条有 content 的 AIMessage 作为最终回答
+        for m in reversed(all_messages):
+            if m.__class__.__name__ == "AIMessage" and m.content:
+                agent_msgs.append({
+                    "role": "assistant", "type": "answer",
+                    "content": m.content,
+                })
+                break
 
         st.rerun()
 

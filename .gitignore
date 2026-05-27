@@ -11,6 +11,8 @@ htmlcov/
 .ruff_cache/
 .mypy_cache/
 
+docs/
+
 data/raw/*
 !data/raw/.gitkeep
 data/index/*

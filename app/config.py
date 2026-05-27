@@ -16,6 +16,10 @@ class Settings:
     embedding_model: str
     data_dir: Path
     index_dir: Path
+    # LangSmith
+    langsmith_api_key: str | None = None
+    langsmith_project: str | None = None
+    langsmith_tracing: bool = False
 
 
 def get_settings() -> Settings:
@@ -48,6 +52,10 @@ def get_settings() -> Settings:
     data_dir = Path(os.getenv("RAG_DATA_DIR", "./data"))
     index_dir = Path(os.getenv("RAG_INDEX_DIR", "./data/index"))
 
+    langsmith_api_key = os.getenv("LANGSMITH_API_KEY")
+    langsmith_project = os.getenv("LANGSMITH_PROJECT", "citation-first-rag-desk")
+    langsmith_tracing = os.getenv("LANGSMITH_TRACING", "false").lower() in ("true", "1", "yes")
+
     return Settings(
         openai_api_key=openai_api_key,
         openai_base_url=openai_base_url,
@@ -57,6 +65,9 @@ def get_settings() -> Settings:
         embedding_model=embedding_model,
         data_dir=data_dir,
         index_dir=index_dir,
+        langsmith_api_key=langsmith_api_key,
+        langsmith_project=langsmith_project,
+        langsmith_tracing=langsmith_tracing,
     )
 
 
