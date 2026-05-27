@@ -49,10 +49,10 @@ def chat(thread_id: str = typer.Option(None, help="会话 ID，相同 ID 会共�
 def search(
     query: str = typer.Argument(..., help="搜索问题"),
     k: int = typer.Option(5, "--k", help="返回的 chunk 数"),
-    debug: bool = typer.Option(False, "--debug", help="显示 distance / section / preview"),
+    debug: bool = typer.Option(False, "--debug", help="显示 score / section / preview / hybrid 来源"),
     rewrite: bool = typer.Option(False, "--rewrite", help="先用 LLM 改写问题再检索"),
 ) -> None:
-    """语义检索 top_k 相关 chunks。"""
+    """Hybrid Search 检索 top_k 相关 chunks。"""
     from app.retrieval.retrievers import retrieve
     from app.retrieval.diagnostics import print_retrieval_results
 
