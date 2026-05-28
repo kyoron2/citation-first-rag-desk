@@ -24,6 +24,39 @@ def _ensure_parent(db_path: Path) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
 
+def _ensure_legacy_columns(conn: sqlite3.Connection) -> None:
+    """兼容旧版 chunks 表结构，补齐新代码依赖的列。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(chunks)").fetchall()}
+    changed = False
+
+    if "metadata_json" not in columns:
+        conn.execute("ALTER TABLE chunks ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}' ")
+        changed = True
+
+        legacy_fields = [name for name in ("source_path", "section", "loader_type") if name in columns]
+        if legacy_fields:
+            rows = conn.execute(
+                "SELECT chunk_id, document_id, " + ", ".join(legacy_fields) + " FROM chunks"
+            ).fetchall()
+            for row in rows:
+                metadata = {"chunk_id": row[0], "document_id": row[1]}
+                for index, field_name in enumerate(legacy_fields, start=2):
+                    value = row[index]
+                    if value:
+                        metadata[field_name] = value
+                conn.execute(
+                    "UPDATE chunks SET metadata_json = ? WHERE chunk_id = ?",
+                    (json.dumps(metadata, ensure_ascii=False), row[0]),
+                )
+
+    if "deleted_at" not in columns:
+        conn.execute("ALTER TABLE chunks ADD COLUMN deleted_at TEXT")
+        changed = True
+
+    if changed:
+        conn.commit()
+
+
 def init_schema(db_path: Optional[Path] = None) -> None:
     """初始化 chunks 表结构。如果已存在则跳过。
 
@@ -59,6 +92,7 @@ def init_schema(db_path: Optional[Path] = None) -> None:
             CREATE INDEX IF NOT EXISTS idx_chunks_deleted_at
             ON chunks(deleted_at)
         """)
+        _ensure_legacy_columns(conn)
         conn.commit()
     finally:
         conn.close()
@@ -91,6 +125,7 @@ def upsert_chunks(
     now = _now_iso()
     conn = _connect(db_path)
     try:
+        _ensure_legacy_columns(conn)
         for chunk in chunks:
             content = chunk["content"]
             c_hash = chunk.get("content_hash") or _content_hash(content)
@@ -130,6 +165,7 @@ def get_chunk(
     """获取单个 chunk（排除已软删除的）。不存在返回 None。"""
     conn = _connect(db_path)
     try:
+        _ensure_legacy_columns(conn)
         cursor = conn.execute(
             "SELECT * FROM chunks WHERE chunk_id = ? AND deleted_at IS NULL",
             (chunk_id,),
@@ -149,6 +185,7 @@ def list_active_chunks(
     """列出所有未删除的 chunk。可按 document_id 过滤。"""
     conn = _connect(db_path)
     try:
+        _ensure_legacy_columns(conn)
         if document_id:
             cursor = conn.execute(
                 "SELECT * FROM chunks WHERE deleted_at IS NULL AND document_id = ? ORDER BY chunk_id",
@@ -171,6 +208,7 @@ def soft_delete_document(
     now = _now_iso()
     conn = _connect(db_path)
     try:
+        _ensure_legacy_columns(conn)
         cursor = conn.execute(
             "UPDATE chunks SET deleted_at = ? WHERE document_id = ? AND deleted_at IS NULL",
             (now, document_id),
@@ -185,6 +223,7 @@ def get_stats(db_path: Path) -> dict:
     """返回 chunk store 的统计信息。"""
     conn = _connect(db_path)
     try:
+        _ensure_legacy_columns(conn)
         total = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         active = conn.execute("SELECT COUNT(*) FROM chunks WHERE deleted_at IS NULL").fetchone()[0]
         deleted = total - active

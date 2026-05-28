@@ -22,7 +22,9 @@ data/outputs/*
 data/uploads/*
 !data/uploads/.gitkeep
 data/conversations.json
-checkpoints.db
+*.db
+*.db-shm
+*.db-wal
 
 .idea/
 .vscode/

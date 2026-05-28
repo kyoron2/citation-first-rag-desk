@@ -12,9 +12,13 @@ sys.path.insert(0, str(PROJECT_DIR))
 import streamlit as st
 from langchain_core.messages import HumanMessage, AIMessage
 from langchain_core.messages import trim_messages
+from app.retrieval.retrievers import build_debug_snapshot
 from app.qa.answer import answer
 from app.indexing.vector_store import get_vector_store, get_stats, list_documents, delete_document
 from app.indexing.ingest import ingest_file
+from app.ui.debug_helpers import delete_conversation_state
+from app.ui.debug_helpers import ensure_non_empty_conversations
+from app.ui.debug_helpers import format_debug_rows
 
 st.set_page_config(page_title="RAGsss 知识库", page_icon="📚", layout="centered")
 st.title("知识库")
@@ -37,13 +41,13 @@ def save_conversations(convos: dict):
 if "conversations" not in st.session_state:
     st.session_state.conversations = load_conversations()
 if "current_conv_id" not in st.session_state:
-    if st.session_state.conversations:
-        st.session_state.current_conv_id = next(iter(st.session_state.conversations))
-    else:
-        cid = str(uuid.uuid4())[:8]
-        st.session_state.conversations[cid] = {"title": "新对话", "messages": []}
-        st.session_state.current_conv_id = cid
-        save_conversations(st.session_state.conversations)
+    conversations, current_id = ensure_non_empty_conversations(
+        st.session_state.conversations,
+        None,
+    )
+    st.session_state.conversations = conversations
+    st.session_state.current_conv_id = current_id
+    save_conversations(st.session_state.conversations)
 
 
 def get_current_messages():
@@ -62,11 +66,13 @@ def switch_conversation(cid):
 
 
 def delete_conversation(cid):
-    if len(st.session_state.conversations) <= 1:
-        return
-    del st.session_state.conversations[cid]
-    if st.session_state.current_conv_id == cid:
-        st.session_state.current_conv_id = next(iter(st.session_state.conversations))
+    conversations, current_id = delete_conversation_state(
+        st.session_state.conversations,
+        cid,
+        st.session_state.current_conv_id,
+    )
+    st.session_state.conversations = conversations
+    st.session_state.current_conv_id = current_id
     save_conversations(st.session_state.conversations)
 
 
@@ -74,12 +80,12 @@ def delete_conversation(cid):
 if "agent_conversations" not in st.session_state:
     st.session_state.agent_conversations = {}
 if "agent_current_conv_id" not in st.session_state:
-    if st.session_state.agent_conversations:
-        st.session_state.agent_current_conv_id = next(iter(st.session_state.agent_conversations))
-    else:
-        cid = str(uuid.uuid4())[:8]
-        st.session_state.agent_conversations[cid] = {"title": "新对话", "messages": []}
-        st.session_state.agent_current_conv_id = cid
+    conversations, current_id = ensure_non_empty_conversations(
+        st.session_state.agent_conversations,
+        None,
+    )
+    st.session_state.agent_conversations = conversations
+    st.session_state.agent_current_conv_id = current_id
 
 # ── 侧边栏 ──────────────────────────────────────────────────
 with st.sidebar:
@@ -112,11 +118,13 @@ with st.sidebar:
         st.session_state.agent_current_conv_id = cid
 
     def agent_delete_conversation(cid):
-        if len(st.session_state.agent_conversations) <= 1:
-            return
-        del st.session_state.agent_conversations[cid]
-        if st.session_state.agent_current_conv_id == cid:
-            st.session_state.agent_current_conv_id = next(iter(st.session_state.agent_conversations))
+        conversations, current_id = delete_conversation_state(
+            st.session_state.agent_conversations,
+            cid,
+            st.session_state.agent_current_conv_id,
+        )
+        st.session_state.agent_conversations = conversations
+        st.session_state.agent_current_conv_id = current_id
 
     if st.button("+ 新 Agent 对话", use_container_width=True, key="agent_new_btn"):
         agent_new_conversation()
@@ -191,8 +199,42 @@ with st.sidebar:
 
         st.rerun()
 
+def _format_bm25_rows(items: list[dict]) -> list[dict]:
+    rows = []
+    for rank, item in enumerate(items, start=1):
+        rows.append({
+            "rank": rank,
+            "score": float(item.get("score", 0.0)),
+            "chunk_id": item.get("chunk_id", ""),
+        })
+    return rows
+
+
+def _render_debug_result_list(rows: list[dict], empty_text: str) -> None:
+    if not rows:
+        st.info(empty_text)
+        return
+
+    for row in rows:
+        score_text = f"{row['score']:.4f}"
+        label = f"#{row['rank']} · {score_text} · {row['chunk_id']}"
+        with st.expander(label, expanded=row["rank"] == 1):
+            meta_cols = st.columns([1, 1, 3])
+            meta_cols[0].metric("排名", row["rank"])
+            meta_cols[1].metric("分数", f"{row['score']:.4f}")
+            meta_cols[2].markdown(f"**chunk_id**\n`{row['chunk_id']}`")
+            if row.get("section"):
+                st.caption(f"section: {row['section']}")
+            if row.get("sources"):
+                st.caption(f"sources: {row['sources']}")
+            if row.get("ranks") and row["ranks"] != "{}":
+                st.caption(f"rank positions: {row['ranks']}")
+            if row.get("preview"):
+                st.code(row["preview"], language=None)
+
+
 # ── 主区域 Tab ───────────────────────────────────────────────
-tab_chat, tab_agent, tab_docs = st.tabs(["对话", "Agent", "文档管理"])
+tab_chat, tab_agent, tab_docs, tab_debug = st.tabs(["对话", "Agent", "文档管理", "检索调试"])
 
 # ── Tab 1: 对话 ─────────────────────────────────────────────
 with tab_chat:
@@ -345,3 +387,62 @@ with tab_docs:
                         n = delete_document(store, did)
                         st.success(f"已删除 {short_name}，移除 {n} 个 chunks")
                         st.rerun()
+
+
+# ── Tab 4: 检索调试 ────────────────────────────────────────
+with tab_debug:
+    st.subheader("Hybrid Search 调试台")
+    st.caption("输入一个查询，同时查看向量检索、BM25 和混合检索的结果差异。")
+
+    with st.form("retrieval_debug_form"):
+        debug_query = st.text_input("查询词", value=st.session_state.get("debug_query", "RunnableConfig"))
+        debug_k = st.slider("Top K", min_value=1, max_value=10, value=5)
+        run_debug = st.form_submit_button("开始调试", type="primary")
+
+    if run_debug:
+        st.session_state.debug_query = debug_query
+        with st.spinner("正在拉取检索结果..."):
+            try:
+                st.session_state.debug_snapshot = build_debug_snapshot(debug_query, k=debug_k)
+            except Exception as exc:
+                st.session_state.debug_snapshot_error = str(exc)
+                st.session_state.debug_snapshot = None
+            else:
+                st.session_state.debug_snapshot_error = None
+
+    if st.session_state.get("debug_snapshot_error"):
+        st.error(st.session_state["debug_snapshot_error"])
+
+    snapshot = st.session_state.get("debug_snapshot")
+    if snapshot:
+        st.write(f"当前查询：`{snapshot['query']}`")
+
+        summary_cols = st.columns(3)
+        summary_cols[0].metric("向量命中", len(snapshot["vector"]))
+        summary_cols[1].metric("BM25 命中", len(snapshot["bm25"]))
+        summary_cols[2].metric("混合结果", len(snapshot["hybrid"]))
+
+        st.divider()
+
+        subtab_vector, subtab_bm25, subtab_hybrid = st.tabs(["向量检索", "BM25", "混合检索"])
+
+        with subtab_vector:
+            st.caption("语义相似度召回结果。适合看 embedding 检索到底抓到了哪些 chunk。")
+            _render_debug_result_list(
+                format_debug_rows(snapshot["vector"]),
+                "没有向量检索结果。",
+            )
+
+        with subtab_bm25:
+            st.caption("关键词匹配结果。适合排查术语、类名、API 名称是否被命中。")
+            _render_debug_result_list(
+                _format_bm25_rows(snapshot["bm25"]),
+                "没有 BM25 结果，可能索引尚未建立或没有关键词命中。",
+            )
+
+        with subtab_hybrid:
+            st.caption("RRF 融合后的最终结果。这里最适合看 sources 和 rank positions。")
+            _render_debug_result_list(
+                format_debug_rows(snapshot["hybrid"]),
+                "没有混合检索结果。",
+            )
