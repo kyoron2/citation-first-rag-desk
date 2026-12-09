@@ -20,7 +20,7 @@ from app.ui.debug_helpers import delete_conversation_state
 from app.ui.debug_helpers import ensure_non_empty_conversations
 from app.ui.debug_helpers import format_debug_rows
 
-st.set_page_config(page_title="RAGsss 知识库", page_icon="📚", layout="centered")
+st.set_page_config(page_title="Citation-first RAG 知识库", page_icon="📚", layout="centered")
 st.title("知识库")
 
 # ── 对话持久化 ───────────────────────────────────────────────
